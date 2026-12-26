@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DragBlox</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:system-ui,sans-serif}
+body{background:#eceef1;color:#1e1b2e;padding-bottom:70px}
+[hidden]{display:none!important}
+header{position:sticky;top:0;background:#2b2147;color:#fff;padding:10px;display:flex;gap:8px;align-items:center;z-index:2}
+.logo{font-weight:900;font-style:italic;font-size:20px;color:#ff7a33}
+header input{flex:1;min-width:0;margin:0}
+main{max-width:800px;margin:auto;padding:14px}
+input{width:100%;padding:10px;border:1px solid #bbb;border-radius:6px;margin:5px 0}
+button{background:#e85a12;color:#fff;border:0;border-radius:6px;padding:10px 14px;font-weight:700}
+button:disabled{background:#999}
+.box{background:#fff;border-radius:8px;padding:14px;margin-bottom:12px}
+#auth{max-width:340px;margin:60px auto;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:10px 0}
+.card{background:#fff;border-radius:8px;padding:8px;text-align:center}
+.thumb{height:90px;border-radius:6px;font-size:44px;line-height:90px}
+.card button{width:100%;margin-top:6px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;border-top:1px solid #ccc}
+nav button{flex:1;background:none;color:#2b2147;padding:16px 0}
+#main-game{position:fixed;inset:0;background:#000;z-index:5;display:flex;flex-direction:column;justify-content:center;align-items:center;color:#fff;gap:10px}
+canvas.world{width:100%;max-width:600px}
+.ctl{display:flex;gap:14px;touch-action:none;user-select:none}
+.ctl button{font-size:24px;width:80px;height:64px}
+</style>
+</head>
+<body>
+
+<section id="auth" class="box">
+  <h1 class="logo" style="font-size:36px">DragBlox</h1>
+  <input id="user" placeholder="Nama pengguna (3-20 huruf/angka)" autocomplete="username">
+  <input id="pass" type="password" placeholder="Kata sandi (min. 6)" autocomplete="current-password">
+  <button id="daftar">Daftar</button> <button id="masuk">Masuk</button>
+  <p id="pesan"></p>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <span class="logo">DragBlox</span>
+    <input id="cari" placeholder="Cari map">
+    <b>🔶 <span id="saldo">0</span> JB</b>
+  </header>
+  <main id="isi"></main>
+  <nav>
+    <button data-page="home">🏠 Beranda</button>
+    <button data-page="game">🎮 Map</button>
+    <button data-page="toko">🛒 Toko</button>
+    <button data-page="avatar">🧍 Avatar</button>
+    <button data-page="teman">👥 Teman</button>
+  </nav>
+</div>
+
+<div id="main-game" hidden>
+  <b id="info"></b>
+  <canvas class="world" id="dunia" width="360" height="300"></canvas>
+  <div class="ctl"><button data-k="kiri">◀</button><button data-k="kanan">▶</button><button data-k="lompat">▲</button></div>
+  <button id="keluar">Keluar</button>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, setDoc, updateDoc, getDoc, deleteDoc, collection, query, where, onSnapshot, arrayUnion, increment, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// Config Firebase proyek drag-blox
+const firebaseConfig = {
+  apiKey: "AIzaSyDupp9Lamn1yuwJjx3_4JmrMwLlYtdo8yE",
+  authDomain: "drag-blox.firebaseapp.com",
+  projectId: "drag-blox",
+  storageBucket: "drag-blox.firebasestorage.app",
+  messagingSenderId: "1043108057249",
+  appId: "1:1043108057249:web:4b2c22219f17f177e560e0",
+  measurementId: "G-NZNBR8W0VF"
+};
+const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
+
+// Harga harus sama dengan firestore.rules
+const ITEM = {
+  topi:{nama:"Topi Sulap",ikon:"🎩",jenis:"topi",harga:50},
+  mahkota:{nama:"Mahkota",ikon:"👑",jenis:"topi",harga:200},
+  kacamata:{nama:"Kacamata Hitam",ikon:"🕶️",jenis:"wajah",harga:40},
+  api:{nama:"Baju Api",ikon:"🔥",jenis:"baju",harga:80,warna:"#e8431a"},
+  zamrud:{nama:"Baju Zamrud",ikon:"💚",jenis:"baju",harga:80,warna:"#12a46b"}
+};
+const MAP = [
+  {nama:"Obby Pelangi",ikon:"🌈",langit:"#aee2ff",tanah:"#e0479e",lebar:100,jarak:60,naik:35},
+  {nama:"Gunung Lava",ikon:"🌋",langit:"#3b1220",tanah:"#ff7a33",lebar:80,jarak:80,naik:45},
+  {nama:"Pulau Langit",ikon:"☁️",langit:"#6db7f0",tanah:"#ffffff",lebar:65,jarak:95,naik:40},
+  {nama:"Kota Neon",ikon:"🏙️",langit:"#171236",tanah:"#31e1c4",lebar:55,jarak:105,naik:50}
+];
+
+const $ = id => document.getElementById(id);
+let ref, data, halaman = "home", stop, stopT, me, teman = [];
+
+async function akun(fn) {
+  const u = $("user").value.trim().toLowerCase(), p = $("pass").value;
+  if (!/^[a-z0-9_]{3,20}$/.test(u)) return $("pesan").textContent = "Nama hanya huruf, angka, _ (3-20).";
+  try { await fn(auth, u + "@dragblox.app", p); }
+  catch (e) { $("pesan").textContent = "Gagal: " + e.code; }
+}
+$("daftar").onclick = () => akun(createUserWithEmailAndPassword);
+$("masuk").onclick = () => akun(signInWithEmailAndPassword);
+
+onAuthStateChanged(auth, user => {
+  stop?.(); stopT?.(); data = null; teman = [];
+  $("auth").hidden = !!user; $("app").hidden = !user;
+  if (!user) return;
+  ref = doc(db, "users", user.uid);
+  me = user.email.split("@")[0];
+  setDoc(doc(db, "profiles", me), { username: me }).catch(e => alert("Profil: " + e.code));
+  stopT = onSnapshot(query(collection(db, "teman"), where("anggota", "array-contains", me)),
+    s => { teman = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
+    e => alert("Teman: " + e.code));
+  stop = onSnapshot(ref, s => {
+    if (!s.exists()) return setDoc(ref, {
+      username: user.email.split("@")[0], jusbux: 100, inv: [], last: "",
+      equipped: {}, lastBonus: Timestamp.fromMillis(0)
+    });
+    data = s.data(); render();
+  }, e => alert("Database: " + e.code));
+});
+
+function avatar(c, x, y) {
+  const e = data.equipped;
+  c.fillStyle = "#f2c14e"; c.fillRect(x+4, y, 16, 14);
+  c.fillStyle = ITEM[e.baju]?.warna || "#3566d6"; c.fillRect(x, y+14, 24, 18);
+  c.fillStyle = "#2b2147"; c.fillRect(x+3, y+32, 7, 10); c.fillRect(x+14, y+32, 7, 10);
+  c.fillRect(x+8, y+4, 2, 3); c.fillRect(x+14, y+4, 2, 3);
+  c.font = "16px serif"; c.textAlign = "center";
+  if (e.wajah) c.fillText(ITEM[e.wajah].ikon, x+12, y+11);
+  if (e.topi) c.fillText(ITEM[e.topi].ikon, x+12, y+1);
+}
+
+const kartuMap = q => MAP.map((m,i) => m.nama.toLowerCase().includes(q) ? `
+  <div class="card"><div class="thumb" style="background:${m.langit}">${m.ikon}</div>
+  <b>${m.nama}</b><button data-main="${i}">Mainkan</button></div>` : "").join("");
+
+function render() {
+  if (!data) return;
+  $("saldo").textContent = data.jusbux;
+  const q = $("cari").value.toLowerCase(), isi = $("isi");
+  if (halaman === "home") isi.innerHTML = `
+    <div class="box"><h2>Halo, ${data.username}!</h2><br>
+    <button data-bonus>Ambil bonus harian +25 JB</button></div>
+    <h3>Rekomendasi map</h3><div class="grid">${kartuMap(q)}</div>`;
+  if (halaman === "game") isi.innerHTML = `<h3>Semua map</h3><div class="grid">${kartuMap(q)}</div>`;
+  if (halaman === "toko") isi.innerHTML = `<h3>Toko item</h3><div class="grid">${Object.entries(ITEM).map(([id,it]) => {
+    const punya = data.inv.includes(id);
+    return `<div class="card"><div class="thumb">${it.ikon}</div><b>${it.nama}</b>
+      <button data-beli="${id}" ${punya || data.jusbux < it.harga ? "disabled" : ""}>${punya ? "Dimiliki" : it.harga + " JB"}</button></div>`;
+  }).join("")}</div>`;
+  if (halaman === "teman") {
+    const ketik = $("namaTeman")?.value || "";
+    isi.innerHTML = `<div class="box"><h3>Cari teman</h3>
+      <input id="namaTeman" placeholder="Nama pengguna teman"><button data-tambah>Tambah teman</button></div>
+      <div class="box"><h3>Daftar teman</h3>${teman.map(t => {
+        const n = t.anggota.find(a => a !== me), masuk = !t.terima && t.dari !== me;
+        return `<p style="margin:10px 0"><b>${n}</b> ${t.terima ? "" : masuk ? "(ingin berteman)" : "(menunggu)"}
+          ${masuk ? `<button data-terima="${t.id}">Terima</button>` : ""}
+          <button data-hapus="${t.id}">${t.terima ? "Hapus" : masuk ? "Tolak" : "Batal"}</button></p>`;
+      }).join("") || "<p>Belum ada teman.</p>"}</div>`;
+    $("namaTeman").value = ketik;
+  }
+  if (halaman === "avatar") {
+    isi.innerHTML = `<div class="box" style="text-align:center"><canvas id="av" width="60" height="70" style="width:180px"></canvas></div>
+    <div class="grid">${data.inv.map(id => `<div class="card"><div class="thumb">${ITEM[id].ikon}</div>
+      <button data-pakai="${id}">${data.equipped[ITEM[id].jenis] === id ? "Lepas" : "Pakai"}</button></div>`).join("") || "Belum ada item. Beli di Toko."}</div>
+    <button data-logout>Keluar akun</button>`;
+    avatar($("av").getContext("2d"), 18, 18);
+  }
+}
+$("cari").oninput = () => { if (halaman !== "home") halaman = "game"; render(); };
+
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("button"); if (!b || !data) return;
+  const d = b.dataset;
+  try {
+    if (d.page) { halaman = d.page; render(); }
+    if (d.main) mulai(MAP[d.main]);
+    if (d.beli) { b.disabled = true; await updateDoc(ref, { jusbux: increment(-ITEM[d.beli].harga), inv: arrayUnion(d.beli), last: d.beli }); }
+    if (d.pakai) {
+      const e = { ...data.equipped }, j = ITEM[d.pakai].jenis;
+      if (e[j] === d.pakai) delete e[j]; else e[j] = d.pakai;
+      await updateDoc(ref, { equipped: e });
+    }
+    if ("bonus" in d) await updateDoc(ref, { jusbux: increment(25), lastBonus: serverTimestamp() });
+    if ("tambah" in d) {
+      const u = $("namaTeman").value.trim().toLowerCase(), [a, c] = [me, u].sort(), id = a + "~" + c;
+      if (!/^[a-z0-9_]{3,20}$/.test(u) || u === me) alert("Masukkan nama teman yang benar.");
+      else if (teman.some(t => t.id === id)) alert("Sudah ada di daftar.");
+      else if (!(await getDoc(doc(db, "profiles", u))).exists()) alert("Pemain tidak ditemukan.");
+      else await setDoc(doc(db, "teman", id), { anggota: [a, c], dari: me, terima: false });
+    }
+    if (d.terima) await updateDoc(doc(db, "teman", d.terima), { terima: true });
+    if (d.hapus) await deleteDoc(doc(db, "teman", d.hapus));
+    if ("logout" in d) signOut(auth);
+  } catch (e) {
+    alert("bonus" in d ? "Bonus belum bisa diambil, coba lagi besok." : "Gagal: " + e.code);
+    render();
+  }
+});
+
+const tombol = {};
+document.querySelectorAll("[data-k]").forEach(b => {
+  b.onpointerdown = () => tombol[b.dataset.k] = true;
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => tombol[b.dataset.k] = false;
+});
+const KEY = { ArrowLeft:"kiri", ArrowRight:"kanan", ArrowUp:"lompat" };
+onkeydown = e => { if (KEY[e.key]) tombol[KEY[e.key]] = true; };
+onkeyup = e => { if (KEY[e.key]) tombol[KEY[e.key]] = false; };
+
+let anim;
+function mulai(m) {
+  const c = $("dunia").getContext("2d");
+  const lantai = Array.from({length:12}, (_,i) => ({ x: i*(m.lebar+m.jarak), y: 230-(i%3)*m.naik, w: m.lebar }));
+  let x = 20, y = 180, vy = 0, tanah = false, menang = false, lalu = performance.now(), sisa = 0;
+  $("main-game").hidden = false;
+  $("info").textContent = m.nama + ": capai bendera!";
+  function langkah() {
+    if (menang) return;
+    x = Math.max(0, x + ((tombol.kanan ? 4 : 0) - (tombol.kiri ? 4 : 0)));
+    if (tombol.lompat && tanah) vy = -11;
+    const bawah = y + 42; vy += .5; y += vy; tanah = false;
+    for (const l of lantai)
+      if (vy >= 0 && x+24 > l.x && x < l.x+l.w && bawah <= l.y && y+42 >= l.y) { y = l.y-42; vy = 0; tanah = true; }
+    if (y > 320) { x = 20; y = 180; vy = 0; }
+    if (tanah && x+24 > lantai[11].x) { menang = true; $("info").textContent = "🏆 Kamu menang!"; }
+  }
+  function gambar(t) {
+    sisa += Math.min(t - lalu, 100); lalu = t;
+    while (sisa >= 16.6) { langkah(); sisa -= 16.6; }
+    const kamera = Math.max(0, x - 120);
+    c.fillStyle = m.langit; c.fillRect(0,0,360,300);
+    c.fillStyle = m.tanah;
+    lantai.forEach(l => c.fillRect(l.x-kamera, l.y, l.w, 16));
+    c.font = "30px serif"; c.textAlign = "center";
+    c.fillText("🚩", lantai[11].x + m.lebar/2 - kamera, lantai[11].y);
+    avatar(c, x-kamera, y);
+    anim = requestAnimationFrame(gambar);
+  }
+  anim = requestAnimationFrame(gambar);
+}
+$("keluar").onclick = () => { cancelAnimationFrame(anim); $("main-game").hidden = true; };
+</script>
+</body>
+</html>
